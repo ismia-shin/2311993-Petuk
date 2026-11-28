@@ -5,6 +5,7 @@ from app.auth.router import router as auth_router
 from app.users.router import router as users_router
 from app.menu.router import router as menu_router
 from app.reviews.router import router as reviews_router
+from app.admin.router import router as admin_router
 
 app = FastAPI(
     title="FastAPI + React",
@@ -17,6 +18,7 @@ app.include_router(auth_router, prefix="/api/v1")
 app.include_router(users_router, prefix="/api/v1")
 app.include_router(menu_router, prefix="/api/v1")
 app.include_router(reviews_router, prefix="/api/v1")
+app.include_router(admin_router, prefix="/api/v1")
 
 @app.get("/api/health")
 def health() -> dict[str, str]:
