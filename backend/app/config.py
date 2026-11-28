@@ -18,6 +18,15 @@ class Settings:
     )
     access_token_minutes: int = 15
     refresh_token_days: int = 7
+    max_failed_logins: int = 5
+    lockout_minutes: int = 15
+    cors_origins: tuple[str, ...] = tuple(
+        origin.strip()
+        for origin in os.getenv(
+            "CORS_ORIGINS", "http://localhost:5173,https://2311993.vercel.app"
+        ).split(",")
+        if origin.strip()
+    )
     cookie_secure: bool = bool(os.getenv("VERCEL"))
 
 settings = Settings()

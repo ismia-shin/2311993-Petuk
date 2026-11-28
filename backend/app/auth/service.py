@@ -22,6 +22,8 @@ from app.config import settings
 from app.users import repository as user_repository
 from app.users.models import User
 from app.utils import as_utc, utc_now
+from datetime import datetime, timedelta
+from typing import NoReturn
 
 def signup(session: Session, data: SignupRequest) -> User:
     email = data.email.lower()
@@ -54,24 +56,84 @@ def _issue_tokens(session: Session, user: User) -> tuple[str, str]:
     )
     return create_access_token(user.id, user.role), raw_token
 
+def _lockout_error(locked_until: datetime) -> HTTPException:
+    seconds = max(1, int((as_utc(locked_until) - utc_now()).total_seconds()))
+    minutes = (seconds + 59) // 60
+    return HTTPException(
+        status_code=HTTPStatus.TOO_MANY_REQUESTS,
+        detail=f"Too many failed login attempts. Try again in {minutes} minute(s).",
+        headers={"Retry-After": str(seconds)},
+    )
+
+def _register_failed_login(
+    session: Session, user: User, email: str, client: ClientInfo
+) -> NoReturn:
+    """Count a wrong password. Lock the account on the 5th one in a row."""
+    attempts = user.failed_login_count + 1
+    if attempts >= settings.max_failed_logins:
+        user.failed_login_count = 0
+        user.locked_until = utc_now() + timedelta(minutes=settings.lockout_minutes)
+        user_repository.save(session, user)
+        audit_service.record(
+            session,
+            AuditAction.LOGIN_FAILED,
+            client,
+            user_id=user.id,
+            email=email,
+            detail=f"Account locked for {settings.lockout_minutes} minutes",
+        )
+        raise _lockout_error(user.locked_until)
+
+    user.failed_login_count = attempts
+    user_repository.save(session, user)
+    audit_service.record(
+        session,
+        AuditAction.LOGIN_FAILED,
+        client,
+        user_id=user.id,
+        email=email,
+        detail=f"Wrong password (attempt {attempts} of {settings.max_failed_logins})",
+    )
+    raise HTTPException(
+        status_code=HTTPStatus.UNAUTHORIZED, detail="Invalid email or password"
+    )
+
 def login(
     session: Session, data: LoginRequest, client: ClientInfo
 ) -> tuple[str, str]:
     """Return (access token, raw refresh token)."""
     email = data.email.lower()
     user = user_repository.get_by_email(session, email)
-    if user is None or not verify_password(data.password, user.password_hash):
+
+    if (
+        user is not None
+        and user.locked_until is not None
+        and as_utc(user.locked_until) > utc_now()
+    ):
         audit_service.record(
             session,
             AuditAction.LOGIN_FAILED,
             client,
-            user_id=user.id if user else None,
+            user_id=user.id,
             email=email,
-            detail="Wrong email or password",
+            detail="Account is locked",
+        )
+        raise _lockout_error(user.locked_until)
+
+    if user is None:
+        audit_service.record(
+            session,
+            AuditAction.LOGIN_FAILED,
+            client,
+            email=email,
+            detail="Unknown email",
         )
         raise HTTPException(
             status_code=HTTPStatus.UNAUTHORIZED, detail="Invalid email or password"
         )
+    if not verify_password(data.password, user.password_hash):
+        _register_failed_login(session, user, email, client)
+
     if user.is_banned:
         audit_service.record(
             session,
@@ -84,6 +146,12 @@ def login(
         raise HTTPException(
             status_code=HTTPStatus.FORBIDDEN, detail="Account is banned"
         )
+
+    if user.failed_login_count or user.locked_until is not None:
+        user.failed_login_count = 0
+        user.locked_until = None
+        user_repository.save(session, user)
+
     tokens = _issue_tokens(session, user)
     audit_service.record(
         session, AuditAction.LOGIN, client, user_id=user.id, email=email
