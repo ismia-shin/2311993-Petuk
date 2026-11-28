@@ -3,6 +3,7 @@
 from http import HTTPStatus
 from fastapi import APIRouter, Cookie, Depends, Response
 from sqlmodel import Session
+from app.audit.client import Client
 from app.auth import service
 from app.auth.dependencies import CurrentUser
 from app.auth.schemas import LoginRequest, SignupRequest, TokenResponse
@@ -44,10 +45,11 @@ def signup(data: SignupRequest, session: Session = Depends(get_session)):
 def login(
     data: LoginRequest,
     response: Response,
+    client: Client,
     session: Session = Depends(get_session),
 ):
     """Check the password, return an access token and set the refresh cookie."""
-    access_token, refresh_token = service.login(session, data)
+    access_token, refresh_token = service.login(session, data, client)
     _set_refresh_cookie(response, refresh_token)
     return TokenResponse(access_token=access_token)
 
@@ -64,19 +66,24 @@ def refresh(
 
 @router.post("/logout", status_code=HTTPStatus.NO_CONTENT)
 def logout(
+    client: Client,
     refresh_token: str | None = Cookie(default=None),
     session: Session = Depends(get_session),
 ):
     """End this session."""
-    service.logout(session, refresh_token)
+    service.logout(session, refresh_token, client)
     response = Response(status_code=HTTPStatus.NO_CONTENT)
     _clear_refresh_cookie(response)
     return response
 
 @router.post("/logout-all", status_code=HTTPStatus.NO_CONTENT)
-def logout_all(current_user: CurrentUser, session: Session = Depends(get_session)):
+def logout_all(
+    current_user: CurrentUser,
+    client: Client,
+    session: Session = Depends(get_session),
+):
     """End every session of the logged-in user."""
-    service.logout_all(session, current_user)
+    service.logout_all(session, current_user, client)
     response = Response(status_code=HTTPStatus.NO_CONTENT)
     _clear_refresh_cookie(response)
     return response
