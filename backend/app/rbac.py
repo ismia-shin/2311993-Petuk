@@ -12,6 +12,7 @@ class Permission(str, Enum):
     MANAGE_ANY_RESTAURANT = "manage_any_restaurant"
     WRITE_REVIEW = "write_review"
     DELETE_ANY_REVIEW = "delete_any_review"
+    MANAGE_USERS = "manage_users"
 
 ROLE_PERMISSIONS: dict[Role, set[Permission]] = {
     Role.CUSTOMER: {Permission.WRITE_REVIEW},
@@ -23,6 +24,7 @@ ROLE_PERMISSIONS: dict[Role, set[Permission]] = {
         Permission.CREATE_RESTAURANT,
         Permission.MANAGE_ANY_RESTAURANT,
         Permission.DELETE_ANY_REVIEW,
+        Permission.MANAGE_USERS,
     },
 }
 

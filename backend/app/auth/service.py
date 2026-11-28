@@ -5,6 +5,9 @@ from http import HTTPStatus
 from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session
+from app.audit import service as audit_service
+from app.audit.client import ClientInfo
+from app.audit.models import AuditAction
 from app.auth import repository as auth_repository
 from app.auth.models import RefreshToken
 from app.auth.schemas import LoginRequest, SignupRequest
@@ -51,18 +54,41 @@ def _issue_tokens(session: Session, user: User) -> tuple[str, str]:
     )
     return create_access_token(user.id, user.role), raw_token
 
-def login(session: Session, data: LoginRequest) -> tuple[str, str]:
+def login(
+    session: Session, data: LoginRequest, client: ClientInfo
+) -> tuple[str, str]:
     """Return (access token, raw refresh token)."""
-    user = user_repository.get_by_email(session, data.email.lower())
+    email = data.email.lower()
+    user = user_repository.get_by_email(session, email)
     if user is None or not verify_password(data.password, user.password_hash):
+        audit_service.record(
+            session,
+            AuditAction.LOGIN_FAILED,
+            client,
+            user_id=user.id if user else None,
+            email=email,
+            detail="Wrong email or password",
+        )
         raise HTTPException(
             status_code=HTTPStatus.UNAUTHORIZED, detail="Invalid email or password"
         )
     if user.is_banned:
+        audit_service.record(
+            session,
+            AuditAction.LOGIN_FAILED,
+            client,
+            user_id=user.id,
+            email=email,
+            detail="Account is banned",
+        )
         raise HTTPException(
             status_code=HTTPStatus.FORBIDDEN, detail="Account is banned"
         )
-    return _issue_tokens(session, user)
+    tokens = _issue_tokens(session, user)
+    audit_service.record(
+        session, AuditAction.LOGIN, client, user_id=user.id, email=email
+    )
+    return tokens
 
 def refresh(session: Session, raw_token: str | None) -> tuple[str, str]:
     """Swap a valid refresh token for a new pair (rotation)."""
@@ -85,12 +111,23 @@ def refresh(session: Session, raw_token: str | None) -> tuple[str, str]:
     auth_repository.revoke(session, stored)
     return _issue_tokens(session, user)
 
-def logout(session: Session, raw_token: str | None) -> None:
+def logout(session: Session, raw_token: str | None, client: ClientInfo) -> None:
     if not raw_token:
         return
     stored = auth_repository.get_by_hash(session, hash_token(raw_token))
     if stored is not None and stored.revoked_at is None:
         auth_repository.revoke(session, stored)
+        audit_service.record(
+            session, AuditAction.LOGOUT, client, user_id=stored.user_id
+        )
 
-def logout_all(session: Session, user: User) -> None:
+def logout_all(session: Session, user: User, client: ClientInfo) -> None:
     auth_repository.revoke_all_for_user(session, user.id)
+    audit_service.record(
+        session,
+        AuditAction.LOGOUT,
+        client,
+        user_id=user.id,
+        email=user.email,
+        detail="All devices",
+    )

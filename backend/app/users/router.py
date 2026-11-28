@@ -7,6 +7,7 @@ from app.auth.dependencies import CurrentUser
 from app.database import get_session
 from app.users import service
 from app.users.schemas import PasswordChange, UserRead, UserUpdate
+from app.audit.client import Client
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -27,7 +28,9 @@ def update_me(
 def change_my_password(
     data: PasswordChange,
     current_user: CurrentUser,
+    client: Client,
     session: Session = Depends(get_session),
 ):
-    service.change_password(session, current_user, data)
+    """Change my password. This signs me out everywhere."""
+    service.change_password(session, current_user, data, client)
     return Response(status_code=HTTPStatus.NO_CONTENT)
